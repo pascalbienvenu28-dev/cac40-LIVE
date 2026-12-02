@@ -77,6 +77,7 @@ CFG = load_config()
 # ---------------------------------------------------------------------------
 
 STOCKS = [
+    {"ticker": "AC",    "name": "Accor",                       "isin": "FR0000120404"},
     {"ticker": "AI",    "name": "Air Liquide",                 "isin": "FR0000120073"},
     {"ticker": "AIR",   "name": "Airbus",                      "isin": "NL0000235190"},
     {"ticker": "MT",    "name": "ArcelorMittal",               "isin": "LU2598331196"},
@@ -146,7 +147,8 @@ def fetch_all():
             pct_day = round(random.uniform(-3.5, 3.5), 2)
             price = round(random.uniform(20, 500) * (1 + pct_day / 100), 2)
             row = {"ticker": s["ticker"], "name": s["name"], "isin": s["isin"],
-                   "price": price, "pct_day": pct_day}
+                   "price": price, "pct_day": pct_day,
+                   "pct_range": round(random.uniform(-8, 8), 2)}
             for k in range(1, CFG["days"] + 1):
                 row[f"pct_j{k}"] = round(random.uniform(-2.5, 2.5), 2)
             rows.append(row)
@@ -165,7 +167,8 @@ def fetch_all():
             prev_close = float(h.iloc[-2])
             row = {"ticker": s["ticker"], "name": s["name"], "isin": s["isin"],
                    "price": round(last, 2),
-                   "pct_day": round((last / prev_close - 1) * 100, 2)}
+                   "pct_day": round((last / prev_close - 1) * 100, 2),
+                   "pct_range": round((last / float(h.iloc[-1 - CFG["days"]]) - 1) * 100, 2)}
             for k in range(1, CFG["days"] + 1):
                 row[f"pct_j{k}"] = round(
                     (float(h.iloc[-1 - k]) / float(h.iloc[-2 - k]) - 1) * 100, 2)
@@ -291,6 +294,7 @@ INDEX_HTML = """<!DOCTYPE html>
 <header>
   <h1>CAC40 Live — surveillance en temps réel</h1>
   <span class="stat" id="status"></span>
+  <input id="search" type="text" placeholder="Rechercher une valeur..." style="padding:7px 10px;border-radius:6px;border:0;width:220px;">
   <button id="cfgBtn">⚙ Configurer</button>
 </header>
 <div id="main">
@@ -338,9 +342,9 @@ let bookSort = {bids: {key: 0, dir: -1}, asks: {key: 0, dir: -1}};
 function pct(v){ return `<span class="${v>=0?'up':'down'}">${v>=0?'+':''}${v.toFixed(2)} %</span>`; }
 
 function buildHead(){
-  const cols = [['price','Cours'], ['pct_day','% Jour']];
+  const cols = [['name','Action'], ['price','Cours'], ['pct_day','% Jour'], ['pct_range','% / J-'+CFG.days]];
   for(let k=1;k<=CFG.days;k++) cols.push(['pct_j'+k, '% J-'+k]);
-  cols.push(['isin','ISIN'], ['ticker','Mnémonique'], ['name','Action']);
+  cols.push(['isin','ISIN'], ['ticker','Mnémonique']);
   document.getElementById('headRow').innerHTML = cols.map(c =>
     `<th data-key="${c[0]}">${c[1]} <span class="arrow">${sortKey===c[0]?(sortDir>0?'▲':'▼'):''}</span></th>`).join('');
   document.querySelectorAll('#headRow th').forEach(th => th.onclick = () => {
@@ -351,15 +355,16 @@ function buildHead(){
 }
 
 function render(){
-  const rows = [...DATA];
+  const q = (document.getElementById('search').value||'').trim().toLowerCase();
+  const rows = DATA.filter(r => !q || r.name.toLowerCase().includes(q) || r.ticker.toLowerCase().includes(q) || r.isin.toLowerCase().includes(q));
   if(sortKey) rows.sort((a,b) => {
     const x = a[sortKey], y = b[sortKey];
     return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sortDir;
   });
   document.getElementById('body').innerHTML = rows.map(r => {
-    let cells = `<td>${r.price.toFixed(2)} €</td><td>${pct(r.pct_day)}</td>`;
+    let cells = `<td>${r.name}</td><td>${r.price.toFixed(2)} €</td><td>${pct(r.pct_day)}</td><td>${pct(r.pct_range||0)}</td>`;
     for(let k=1;k<=CFG.days;k++) cells += `<td>${pct(r['pct_j'+k]||0)}</td>`;
-    cells += `<td>${r.isin}</td><td>${r.ticker}</td><td>${r.name}</td>`;
+    cells += `<td>${r.isin}</td><td>${r.ticker}</td>`;
     const alarm = CFG.alarm_enabled && CFG.alerts.includes(r.ticker) ? 'alarm' : '';
     const sel = selected === r.ticker ? 'sel' : '';
     return `<tr class="${alarm} ${sel}" data-t="${r.ticker}">${cells}</tr>`;
@@ -369,6 +374,7 @@ function render(){
 
 async function select(t){
   selected = t; render();
+  view = null;
   document.getElementById('side').style.display = 'block';
   const d = DATA.find(r => r.ticker === t);
   if(!d) return;
@@ -378,17 +384,50 @@ async function select(t){
   renderBook(await (await fetch('/api/orderbook/'+t)).json());
 }
 
+let lastPts = [], view = null;
 function drawChart(pts){
+  lastPts = pts;
   const svg = document.getElementById('chart');
   const w = 500, h = 150, pad = 8;
   if(!pts.length){ svg.innerHTML=''; return; }
-  const vals = pts.map(p => p[1]);
+  if(!view || view.i1 >= pts.length) view = {i0: 0, i1: pts.length - 1};
+  const i0 = view.i0, i1 = Math.min(view.i1, pts.length - 1);
+  const sub = pts.slice(i0, i1 + 1);
+  const vals = sub.map(p => p[1]);
   const min = Math.min(...vals), max = Math.max(...vals), span = (max-min)||1;
-  const step = (w - 2*pad) / Math.max(pts.length - 1, 1);
-  const d = pts.map((p,i) => `${i?'L':'M'}${(pad + i*step).toFixed(1)},${(h - pad - (p[1]-min)/span*(h-2*pad)).toFixed(1)}`).join(' ');
+  const step = (w - 2*pad) / Math.max(sub.length - 1, 1);
+  const d = sub.map((p,i) => `${i?'L':'M'}${(pad + i*step).toFixed(1)},${(h - pad - (p[1]-min)/span*(h-2*pad)).toFixed(1)}`).join(' ');
   svg.innerHTML = `<path d="${d}" fill="none" stroke="#1f5fd0" stroke-width="2"/>` +
-    `<text x="${pad}" y="${h-2}" font-size="10" fill="#667">${pts[0][0]}</text>` +
-    `<text x="${w-42}" y="${h-2}" font-size="10" fill="#667">${pts[pts.length-1][0]}</text>`;
+    `<line id="xh" x1="0" y1="${pad}" x2="0" y2="${h-pad}" stroke="#999" stroke-dasharray="3,3" visibility="hidden"/>` +
+    `<text id="xl" font-size="10" fill="#333"></text>` +
+    `<text x="${pad}" y="${h-2}" font-size="10" fill="#667">${sub[0][0]}</text>` +
+    `<text x="${w-42}" y="${h-2}" font-size="10" fill="#667">${sub[sub.length-1][0]}</text>`;
+  svg.onwheel = e => {
+    e.preventDefault();
+    const n = pts.length;
+    const delta = e.deltaY > 0 ? 1.25 : 0.8;
+    const nn = Math.max(5, Math.min(n, (i1 - i0 + 1) * delta));
+    const center = (i0 + i1) / 2;
+    view.i0 = Math.max(0, Math.round(center - nn / 2));
+    view.i1 = Math.min(n - 1, view.i0 + Math.round(nn) - 1);
+    drawChart(pts);
+  };
+  svg.onmousemove = e => {
+    const rect = svg.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (w / rect.width);
+    const idx = Math.max(i0, Math.min(i1, i0 + Math.round((x - pad) / step)));
+    const px = pad + (idx - i0) * step;
+    const py = h - pad - (pts[idx][1]-min)/span*(h-2*pad);
+    const xh = svg.querySelector('#xh'), xl = svg.querySelector('#xl');
+    if(xh){ xh.setAttribute('x1', px); xh.setAttribute('x2', px); xh.setAttribute('visibility', 'visible'); }
+    if(xl){ xl.setAttribute('x', Math.min(px + 4, w - 100)); xl.setAttribute('y', Math.max(py - 4, 10));
+      xl.textContent = `${pts[idx][0]} — ${pts[idx][1].toFixed(2)} €`; }
+  };
+  svg.onmouseleave = () => {
+    const xh = svg.querySelector('#xh'), xl = svg.querySelector('#xl');
+    if(xh) xh.setAttribute('visibility', 'hidden');
+    if(xl) xl.textContent = '';
+  };
 }
 
 function renderBook(ob){
@@ -453,6 +492,7 @@ document.getElementById('saveCfg').onclick = async () => {
 };
 
 setInterval(poll, 5000);
+document.getElementById('search').oninput = render;
 poll();
 </script>
 </body>
