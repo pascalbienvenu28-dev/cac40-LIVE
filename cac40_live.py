@@ -179,16 +179,90 @@ def fetch_all():
 
 
 def fetch_intraday(ticker):
-    """Serie intraday pour le graphique : [[heure, cours], ...]."""
+    """Barres OHLC pour le graphique : [[label, open, high, low, close], ...]
+    Couvre J-config jours (barres daily) + la seance du jour (barres 1 min),
+    pour permettre le zoom du graphique jusqu'au jour de la config."""
     if DEMO:
-        pts, p = [], random.uniform(50, 400)
+        bars, p = [], random.uniform(50, 400)
+        for k in range(CFG["days"], 0, -1):
+            d = (datetime.now() - timedelta(days=k)).strftime("%d/%m")
+            o = p; p *= 1 + random.uniform(-0.02, 0.02)
+            bars.append([d, round(o, 2), round(max(o, p) * 1.005, 2),
+                         round(min(o, p) * 0.995, 2), round(p, 2)])
         for m in range(9 * 60, 17 * 60 + 31, 5):
-            p *= 1 + random.uniform(-0.002, 0.002)
-            pts.append([f"{m // 60:02d}:{m % 60:02d}", round(p, 2)])
-        return pts
+            o = p; p *= 1 + random.uniform(-0.002, 0.002)
+            bars.append([f"{m // 60:02d}:{m % 60:02d}", round(o, 2), round(max(o, p) * 1.001, 2),
+                         round(min(o, p) * 0.999, 2), round(p, 2)])
+        return bars
     import yfinance as yf
-    h = yf.Ticker(ticker + ".PA").history(period="1d", interval="1m")["Close"].dropna()
-    return [[t.strftime("%H:%M"), round(float(c), 2)] for t, c in zip(h.index, h)]
+    t = yf.Ticker(ticker + ".PA")
+    today = datetime.now().date()
+    bars = []
+    for ts, r in t.history(period=f"{CFG['days'] + 2}d", interval="1d").iterrows():
+        if r["Close"] != r["Close"] or ts.date() == today:
+            continue
+        bars.append([ts.strftime("%d/%m"), round(float(r["Open"]), 2), round(float(r["High"]), 2),
+                     round(float(r["Low"]), 2), round(float(r["Close"]), 2)])
+    for ts, r in t.history(period="1d", interval="1m").iterrows():
+        if r["Close"] != r["Close"]:
+            continue
+        bars.append([ts.strftime("%H:%M"), round(float(r["Open"]), 2), round(float(r["High"]), 2),
+                     round(float(r["Low"]), 2), round(float(r["Close"]), 2)])
+    return bars
+
+
+def search_market(q):
+    """Recherche large sur Euronext (Yahoo) : renvoie les actifs correspondants."""
+    if DEMO:
+        return [{"ticker": q.upper(), "name": f"{q.upper()} (simulé)", "isin": "", "price": None}]
+    import yfinance as yf
+    out = []
+    for cand in dict.fromkeys([q.upper(), q.upper() + ".PA"]):
+        try:
+            t = yf.Ticker(cand)
+            fi = t.fast_info
+            price = fi.get("lastPrice") or fi.get("last_price")
+            if not price:
+                continue
+            try:
+                name = t.info.get("shortName") or cand
+            except Exception:
+                name = cand
+            out.append({"ticker": cand.replace(".PA", ""), "name": name,
+                        "isin": "", "price": round(float(price), 2)})
+        except Exception:
+            continue
+    return out
+
+
+def quote_one(ticker):
+    """Ligne de donnees pour un actif quelconque (utilise par la recherche)."""
+    sym = ticker.upper()
+    if not sym.endswith(".PA"):
+        sym += ".PA"
+    if DEMO:
+        return {"ticker": ticker.upper(), "name": sym, "isin": "",
+                "price": round(random.uniform(5, 300), 2),
+                "pct_day": round(random.uniform(-3, 3), 2),
+                "pct_range": round(random.uniform(-8, 8), 2),
+                **{f"pct_j{k}": round(random.uniform(-2.5, 2.5), 2) for k in range(1, CFG["days"] + 1)}}
+    import yfinance as yf
+    t = yf.Ticker(sym)
+    h = t.history(period="1mo", interval="1d")["Close"].dropna()
+    if len(h) < CFG["days"] + 2:
+        return {"error": "données insuffisantes"}
+    last, prev = float(h.iloc[-1]), float(h.iloc[-2])
+    try:
+        name = t.info.get("shortName") or sym
+        isin = t.info.get("isin") or ""
+    except Exception:
+        name, isin = sym, ""
+    row = {"ticker": ticker.upper(), "name": name, "isin": isin, "price": round(last, 2),
+           "pct_day": round((last / prev - 1) * 100, 2),
+           "pct_range": round((last / float(h.iloc[-1 - CFG["days"]]) - 1) * 100, 2)}
+    for k in range(1, CFG["days"] + 1):
+        row[f"pct_j{k}"] = round((float(h.iloc[-1 - k]) / float(h.iloc[-2 - k]) - 1) * 100, 2)
+    return row
 
 
 def fetch_order_book(ticker):
@@ -354,22 +428,32 @@ function buildHead(){
   });
 }
 
+let remoteResults = [];
+function matches(r, q){ return r.name.toLowerCase().includes(q) || r.ticker.toLowerCase().includes(q) || (r.isin||'').toLowerCase().includes(q); }
 function render(){
   const q = (document.getElementById('search').value||'').trim().toLowerCase();
-  const rows = DATA.filter(r => !q || r.name.toLowerCase().includes(q) || r.ticker.toLowerCase().includes(q) || r.isin.toLowerCase().includes(q));
+  let rows = DATA.filter(r => !q || matches(r, q));
+  if(q) rows = rows.concat(remoteResults.filter(r => matches(r, q) && !DATA.some(d => d.ticker === r.ticker)));
   if(sortKey) rows.sort((a,b) => {
     const x = a[sortKey], y = b[sortKey];
     return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sortDir;
   });
   document.getElementById('body').innerHTML = rows.map(r => {
-    let cells = `<td>${r.name}</td><td>${r.price.toFixed(2)} €</td><td>${pct(r.pct_day)}</td><td>${pct(r.pct_range||0)}</td>`;
+    let cells = `<td>${r.name}</td><td>${(r.price||0).toFixed(2)} €</td><td>${pct(r.pct_day||0)}</td><td>${pct(r.pct_range||0)}</td>`;
     for(let k=1;k<=CFG.days;k++) cells += `<td>${pct(r['pct_j'+k]||0)}</td>`;
-    cells += `<td>${r.isin}</td><td>${r.ticker}</td>`;
-    const alarm = CFG.alarm_enabled && CFG.alerts.includes(r.ticker) ? 'alarm' : '';
+    cells += `<td>${r.isin||''}</td><td>${r.ticker}</td>`;
+    const alarm = CFG.alarm_enabled && CFG.alerts && CFG.alerts.includes(r.ticker) ? 'alarm' : '';
     const sel = selected === r.ticker ? 'sel' : '';
-    return `<tr class="${alarm} ${sel}" data-t="${r.ticker}">${cells}</tr>`;
+    const rem = remoteResults.some(x => x.ticker === r.ticker) && !DATA.some(d => d.ticker === r.ticker) ? ' data-remote="1"' : '';
+    return `<tr class="${alarm} ${sel}" data-t="${r.ticker}"${rem}>${cells}</tr>`;
   }).join('');
-  document.querySelectorAll('#body tr').forEach(tr => tr.onclick = () => select(tr.dataset.t));
+  document.querySelectorAll('#body tr').forEach(tr => tr.onclick = () => tr.dataset.remote ? addRemote(tr.dataset.t) : select(tr.dataset.t));
+}
+async function addRemote(t){
+  const row = await (await fetch('/api/quote/'+encodeURIComponent(t))).json();
+  if(!row.error && !DATA.some(d => d.ticker === row.ticker)) DATA.push(row);
+  remoteResults = remoteResults.filter(r => r.ticker !== t);
+  select(t);
 }
 
 async function select(t){
@@ -393,11 +477,19 @@ function drawChart(pts){
   if(!view || view.i1 >= pts.length) view = {i0: 0, i1: pts.length - 1};
   const i0 = view.i0, i1 = Math.min(view.i1, pts.length - 1);
   const sub = pts.slice(i0, i1 + 1);
-  const vals = sub.map(p => p[1]);
-  const min = Math.min(...vals), max = Math.max(...vals), span = (max-min)||1;
+  const min = Math.min(...sub.map(p => p[3])), max = Math.max(...sub.map(p => p[2])), span = (max-min)||1;
   const step = (w - 2*pad) / Math.max(sub.length - 1, 1);
-  const d = sub.map((p,i) => `${i?'L':'M'}${(pad + i*step).toFixed(1)},${(h - pad - (p[1]-min)/span*(h-2*pad)).toFixed(1)}`).join(' ');
-  svg.innerHTML = `<path d="${d}" fill="none" stroke="#1f5fd0" stroke-width="2"/>` +
+  const y = v => h - pad - (v-min)/span*(h-2*pad);
+  const bw = Math.max(1.5, step * 0.7);
+  let shapes = '';
+  sub.forEach((p, i) => {
+    const x = pad + i*step;
+    const up = p[4] >= p[1];
+    const col = up ? '#0a8f4a' : '#c62828';
+    shapes += `<line x1="${x.toFixed(1)}" y1="${y(p[2]).toFixed(1)}" x2="${x.toFixed(1)}" y2="${y(p[3]).toFixed(1)}" stroke="${col}" stroke-width="1"/>` +
+      `<rect x="${(x-bw/2).toFixed(1)}" y="${Math.min(y(p[1]),y(p[4])).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1,Math.abs(y(p[1])-y(p[4]))).toFixed(1)}" fill="${col}"/>`;
+  });
+  svg.innerHTML = shapes +
     `<line id="xh" x1="0" y1="${pad}" x2="0" y2="${h-pad}" stroke="#999" stroke-dasharray="3,3" visibility="hidden"/>` +
     `<text id="xl" font-size="10" fill="#333"></text>` +
     `<text x="${pad}" y="${h-2}" font-size="10" fill="#667">${sub[0][0]}</text>` +
@@ -417,11 +509,11 @@ function drawChart(pts){
     const x = (e.clientX - rect.left) * (w / rect.width);
     const idx = Math.max(i0, Math.min(i1, i0 + Math.round((x - pad) / step)));
     const px = pad + (idx - i0) * step;
-    const py = h - pad - (pts[idx][1]-min)/span*(h-2*pad);
+    const py = y(pts[idx][4]);
     const xh = svg.querySelector('#xh'), xl = svg.querySelector('#xl');
     if(xh){ xh.setAttribute('x1', px); xh.setAttribute('x2', px); xh.setAttribute('visibility', 'visible'); }
-    if(xl){ xl.setAttribute('x', Math.min(px + 4, w - 100)); xl.setAttribute('y', Math.max(py - 4, 10));
-      xl.textContent = `${pts[idx][0]} — ${pts[idx][1].toFixed(2)} €`; }
+    if(xl){ xl.setAttribute('x', Math.min(px + 4, w - 190)); xl.setAttribute('y', Math.max(py - 4, 10));
+      xl.textContent = `${pts[idx][0]}  O:${pts[idx][1].toFixed(2)}  H:${pts[idx][2].toFixed(2)}  L:${pts[idx][3].toFixed(2)}  C:${pts[idx][4].toFixed(2)} €`; }
   };
   svg.onmouseleave = () => {
     const xh = svg.querySelector('#xh'), xl = svg.querySelector('#xl');
@@ -492,7 +584,15 @@ document.getElementById('saveCfg').onclick = async () => {
 };
 
 setInterval(poll, 5000);
-document.getElementById('search').oninput = render;
+document.getElementById('search').oninput = async () => {
+  render();
+  const q = (document.getElementById('search').value||'').trim();
+  remoteResults = [];
+  if(q.length >= 2 && !DATA.some(r => matches(r, q.toLowerCase()))){
+    try { remoteResults = await (await fetch('/api/search/'+encodeURIComponent(q))).json(); } catch(e){}
+  }
+  render();
+};
 poll();
 </script>
 </body>
@@ -526,6 +626,16 @@ def api_intraday(ticker):
 @app.route("/api/orderbook/<ticker>")
 def api_orderbook(ticker):
     return jsonify(fetch_order_book(ticker.upper()))
+
+
+@app.route("/api/search/<q>")
+def api_search(q):
+    return jsonify(search_market(q))
+
+
+@app.route("/api/quote/<ticker>")
+def api_quote(ticker):
+    return jsonify(quote_one(ticker))
 
 
 @app.route("/api/config", methods=["POST"])

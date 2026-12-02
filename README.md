@@ -21,9 +21,11 @@ Ouvre http://127.0.0.1:5000 dans le navigateur (ouverture automatique).
 
 - Analyse toutes les `interval_min` minutes entre `start_time` et `end_time`.
 - Tableau : Action, Cours, % Jour, % sur J-config, % J-1 .. % J-n (n = `days`, 1 à 10 max), ISIN, Mnémonique.
-- Zone de recherche : filtre les lignes (nom, mnémonique ou ISIN).
+- Zone de recherche : filtre les lignes (nom, mnémonique ou ISIN) ; si aucune valeur du CAC40
+  ne correspond, recherche large sur Euronext (ex. VK / Vallourec) et propose l'actif trouvé (clic pour l'afficher).
 - Tri de toutes les colonnes du tableau par clic sur l'en-tête (alternance croissant/décroissant).
-- Clic sur une ligne → panneau latéral : graphique intraday (zoom roulette, valeur au pointeur) + carnet d'ordres
+- Clic sur une ligne → panneau latéral : graphique en chandeliers japonais couvrant J-config jours
+  (zoom/dezoom roulette sur toute la plage, infos OHLC au pointeur) + carnet d'ordres
   (DEMANDES/OFFRES, colonnes Prix et Qté triables par clic, profondeur = `depth`).
 - Alarme visuelle (lignes qui clignotent) et sonore (bip) si |% Jour| >= `threshold_pct`.
 - Bouton « ⚙ Configurer » : modifie intervalle, horaires, nombre de jours, profondeur,
