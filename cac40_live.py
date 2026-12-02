@@ -45,6 +45,7 @@ def load_config():
         "end_time": g.get("end_time", "17:30"),
         "days": min(10, max(1, g.getint("days", 5))),
         "depth": max(1, g.getint("depth", 10)),
+        "market": g.get("market", "CAC 40"),
         "alarm_enabled": a.getboolean("enabled", True),
         "alarm_sound": a.getboolean("sound", True),
         "alarm_threshold": a.getfloat("threshold_pct", 2.0),
@@ -59,6 +60,7 @@ def save_config(cfg):
         "end_time": cfg["end_time"],
         "days": str(cfg["days"]),
         "depth": str(cfg["depth"]),
+        "market": cfg.get("market", "CAC 40"),
     }
     cp["alarm"] = {
         "enabled": str(cfg["alarm_enabled"]).lower(),
@@ -121,6 +123,42 @@ STOCKS = [
 ]
 
 # ---------------------------------------------------------------------------
+# Indices Euronext (listes indicatives, éditables) et listes perso/historique.
+# ---------------------------------------------------------------------------
+
+INDICES = {
+    "CAC 40": [s["ticker"] for s in STOCKS],
+    "SBF 120": [s["ticker"] for s in STOCKS] + ["AF", "AMUN", "BOL", "IPN", "JC", "AKE", "SPIE", "FDJ", "ELIS", "GET", "COV"],
+    "CAC Small": ["NEOEN", "ALESK", "FDJ"],
+}
+LISTS_PATH = os.path.join(BASE_DIR, "lists.json")
+
+
+def load_lists():
+    if os.path.exists(LISTS_PATH):
+        import json
+        with open(LISTS_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    return {"custom": {}, "history": []}
+
+
+def save_lists(l):
+    import json
+    with open(LISTS_PATH, "w", encoding="utf-8") as f:
+        json.dump(l, f, ensure_ascii=False, indent=1)
+
+
+def current_universe():
+    m = CFG.get("market", "CAC 40")
+    if m in INDICES:
+        return [{"ticker": t,
+                 "name": next((s["name"] for s in STOCKS if s["ticker"] == t), t),
+                 "isin": next((s["isin"] for s in STOCKS if s["ticker"] == t), "")}
+                for t in INDICES[m]]
+    return STOCKS
+
+
+# ---------------------------------------------------------------------------
 # Couche d'acces aux donnees.
 # Remplaçable : substituer fetch_all / fetch_intraday / fetch_order_book par
 # un vrai fournisseur (Euronext, courtier...). Yahoo Finance n'expose pas le
@@ -143,7 +181,7 @@ def fetch_all():
     """
     if DEMO:
         rows = []
-        for s in STOCKS:
+        for s in current_universe():
             pct_day = round(random.uniform(-3.5, 3.5), 2)
             price = round(random.uniform(20, 500) * (1 + pct_day / 100), 2)
             row = {"ticker": s["ticker"], "name": s["name"], "isin": s["isin"],
@@ -154,11 +192,11 @@ def fetch_all():
             rows.append(row)
         return rows
     import yfinance as yf
-    tickers = [s["ticker"] + ".PA" for s in STOCKS]
+    tickers = [s["ticker"] + ".PA" for s in current_universe()]
     hist = yf.download(tickers, period="1mo", interval="1d", group_by="ticker",
                        auto_adjust=False, progress=False)
     rows = []
-    for s in STOCKS:
+    for s in current_universe():
         try:
             h = hist[s["ticker"] + ".PA"]["Close"].dropna()
             if len(h) < CFG["days"] + 2:
@@ -212,26 +250,30 @@ def fetch_intraday(ticker):
 
 
 def search_market(q):
-    """Recherche large sur Euronext (Yahoo) : renvoie les actifs correspondants."""
+    """Recherche par nom OU mnémonique sur Euronext Paris (via yfinance.Search)."""
     if DEMO:
-        return [{"ticker": q.upper(), "name": f"{q.upper()} (simulé)", "isin": "", "price": None}]
+        demo = {"VK": ("Vallourec", "VK"), "VALLOUREC": ("Vallourec", "VK"),
+                "AIR FRANCE": ("Air France-KLM", "AF"), "AIRFRANCE": ("Air France-KLM", "AF"),
+                "AF": ("Air France-KLM", "AF")}
+        u = q.upper().strip()
+        if u in demo:
+            n, t = demo[u]
+            return [{"ticker": t, "name": n, "isin": "", "price": None}]
+        return [{"ticker": u, "name": f"{u} (simulé)", "isin": "", "price": None}]
     import yfinance as yf
     out = []
-    for cand in dict.fromkeys([q.upper(), q.upper() + ".PA"]):
-        try:
-            t = yf.Ticker(cand)
-            fi = t.fast_info
-            price = fi.get("lastPrice") or fi.get("last_price")
-            if not price:
-                continue
-            try:
-                name = t.info.get("shortName") or cand
-            except Exception:
-                name = cand
-            out.append({"ticker": cand.replace(".PA", ""), "name": name,
-                        "isin": "", "price": round(float(price), 2)})
-        except Exception:
+    try:
+        res = yf.Search(q, max_results=10).quotes
+    except Exception:
+        res = []
+    for qt in res:
+        if qt.get("quoteType") != "EQUITY":
             continue
+        sym = qt.get("symbol", "")
+        if not sym.endswith(".PA"):
+            continue
+        out.append({"ticker": sym[:-3], "name": qt.get("shortname") or qt.get("longname") or sym,
+                    "isin": "", "price": qt.get("regularMarketPrice")})
     return out
 
 
@@ -367,8 +409,11 @@ INDEX_HTML = """<!DOCTYPE html>
 <body>
 <header>
   <h1>CAC40 Live — surveillance en temps réel</h1>
+  <select id="market" title="Marché / indice" style="padding:7px;border-radius:6px;border:0;"></select>
+  <input id="search" type="text" placeholder="Rechercher une valeur..." style="padding:7px 10px;border-radius:6px;border:0;width:200px;">
+  <select id="lists" title="Listes enregistrées" style="padding:7px;border-radius:6px;border:0;"></select>
+  <button id="addList" title="Créer une liste depuis la recherche courante" style="padding:7px 10px;border-radius:6px;border:0;cursor:pointer;">＋</button>
   <span class="stat" id="status"></span>
-  <input id="search" type="text" placeholder="Rechercher une valeur..." style="padding:7px 10px;border-radius:6px;border:0;width:220px;">
   <button id="cfgBtn">⚙ Configurer</button>
 </header>
 <div id="main">
@@ -428,12 +473,15 @@ function buildHead(){
   });
 }
 
-let remoteResults = [];
+let remoteResults = [], viewList = null, customLists = {}, historyRows = [], historyTickers = [];
 function matches(r, q){ return r.name.toLowerCase().includes(q) || r.ticker.toLowerCase().includes(q) || (r.isin||'').toLowerCase().includes(q); }
 function render(){
   const q = (document.getElementById('search').value||'').trim().toLowerCase();
-  let rows = DATA.filter(r => !q || matches(r, q));
-  if(q) rows = rows.concat(remoteResults.filter(r => matches(r, q) && !DATA.some(d => d.ticker === r.ticker)));
+  let base = DATA;
+  if(viewList === '__history__') base = historyRows;
+  else if(viewList) base = DATA.filter(r => (customLists[viewList]||[]).includes(r.ticker));
+  let rows = base.filter(r => !q || matches(r, q));
+  if(q && !viewList) rows = rows.concat(remoteResults.filter(r => matches(r, q) && !DATA.some(d => d.ticker === r.ticker)));
   if(sortKey) rows.sort((a,b) => {
     const x = a[sortKey], y = b[sortKey];
     return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sortDir;
@@ -452,6 +500,8 @@ function render(){
 async function addRemote(t){
   const row = await (await fetch('/api/quote/'+encodeURIComponent(t))).json();
   if(!row.error && !DATA.some(d => d.ticker === row.ticker)) DATA.push(row);
+  fetch('/api/history', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({q: document.getElementById('search').value, ticker: row.ticker || t})}).catch(()=>{});
   remoteResults = remoteResults.filter(r => r.ticker !== t);
   select(t);
 }
@@ -551,12 +601,59 @@ function beep(){
   o.start(); o.stop(beepCtx.currentTime + 0.25);
 }
 
+async function fillMenus(){
+  const l = await (await fetch('/api/lists')).json();
+  customLists = l.custom;
+  historyTickers = l.history.map(e => e.ticker || e.q).filter(Boolean);
+  const ms = document.getElementById('market');
+  if(!ms.options.length){
+    ms.innerHTML = l.markets.map(m => `<option value="${m}">${m || 'Tous les marchés Euronext'}</option>`).join('');
+    ms.value = CFG.market || 'CAC 40';
+    ms.onchange = async () => {
+      await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...CFG, market: ms.value})});
+      await fetch('/api/refresh', {method:'POST'});
+      poll();
+    };
+  }
+  const ls = document.getElementById('lists');
+  const cur = ls.value;
+  ls.innerHTML = `<option value="">Liste : marché courant</option>` +
+    `<option value="__history__">Historique des recherches</option>` +
+    Object.keys(customLists).map(n => `<option value="${n}">${n}</option>`).join('');
+  if(cur && [...ls.options].some(o => o.value === cur)) ls.value = cur;
+  ls.onchange = async () => {
+    viewList = ls.value || null;
+    if(viewList === '__history__'){
+      historyRows = historyTickers.length
+        ? await (await fetch('/api/quotes?tickers='+encodeURIComponent(historyTickers.join(',')))).json() : [];
+    } else if(viewList){
+      const want = customLists[viewList] || [];
+      const missing = want.filter(t => !DATA.some(d => d.ticker === t));
+      if(missing.length){
+        const rows = await (await fetch('/api/quotes?tickers='+encodeURIComponent(missing.join(',')))).json();
+        rows.forEach(r => { if(!r.error && !DATA.some(d => d.ticker === r.ticker)) DATA.push(r); });
+      }
+    }
+    render();
+  };
+}
+document.getElementById('addList').onclick = async () => {
+  const name = prompt('Nom de la nouvelle liste :');
+  if(!name) return;
+  const q = (document.getElementById('search').value||'').trim().toLowerCase();
+  const tickers = DATA.filter(r => !q || matches(r, q)).map(r => r.ticker);
+  await fetch('/api/lists', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'create', name, tickers})});
+  await fillMenus(); render();
+};
+
 async function poll(){
   const r = await (await fetch('/api/data')).json();
   CFG = r.config; DATA = r.rows;
   if(CFG.alarm_enabled && r.alerts.length && r.alerts.some(t => !prevAlerts.includes(t))) beep();
   prevAlerts = r.alerts;
   CFG.alerts = r.alerts;
+  await fillMenus();
   buildHead(); render();
   document.getElementById('status').textContent =
     `Dernière analyse : ${r.last_update||'—'} • Prochaine : ${r.next_update||'hors horaires'} • Source : ${r.source}${r.error?' • ERREUR: '+r.error:''}`;
@@ -588,8 +685,11 @@ document.getElementById('search').oninput = async () => {
   render();
   const q = (document.getElementById('search').value||'').trim();
   remoteResults = [];
-  if(q.length >= 2 && !DATA.some(r => matches(r, q.toLowerCase()))){
-    try { remoteResults = await (await fetch('/api/search/'+encodeURIComponent(q))).json(); } catch(e){}
+  if(q.length >= 2){
+    fetch('/api/history', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({q})}).catch(()=>{});
+    if(!DATA.some(r => matches(r, q.toLowerCase()))){
+      try { remoteResults = await (await fetch('/api/search/'+encodeURIComponent(q))).json(); } catch(e){}
+    }
   }
   render();
 };
@@ -638,6 +738,49 @@ def api_quote(ticker):
     return jsonify(quote_one(ticker))
 
 
+@app.route("/api/quotes")
+def api_quotes():
+    ts = request.args.get("tickers", "")
+    return jsonify([quote_one(t) for t in ts.split(",") if t.strip()])
+
+
+@app.route("/api/refresh", methods=["POST"])
+def api_refresh():
+    refresh()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/lists")
+def api_lists():
+    l = load_lists()
+    return jsonify({"markets": [""] + list(INDICES.keys()), "custom": l["custom"], "history": l["history"]})
+
+
+@app.route("/api/lists", methods=["POST"])
+def api_lists_post():
+    d = request.get_json(force=True)
+    l = load_lists()
+    if d.get("action") == "create":
+        name = str(d.get("name", "")).strip()
+        if name:
+            l["custom"][name] = d.get("tickers", [])
+    elif d.get("action") == "delete":
+        l["custom"].pop(d.get("name", ""), None)
+    save_lists(l)
+    return jsonify({"ok": True, "custom": l["custom"], "history": l["history"]})
+
+
+@app.route("/api/history", methods=["POST"])
+def api_history():
+    d = request.get_json(force=True)
+    l = load_lists()
+    entry = {"q": str(d.get("q", "")), "ticker": str(d.get("ticker", ""))}
+    l["history"] = [e for e in l["history"] if e.get("q") != entry["q"]][:49]
+    l["history"].insert(0, entry)
+    save_lists(l)
+    return jsonify({"ok": True, "history": l["history"]})
+
+
 @app.route("/api/config", methods=["POST"])
 def api_config():
     global CFG
@@ -650,6 +793,7 @@ def api_config():
         "alarm_threshold": float(d["alarm_threshold"]),
         "alarm_enabled": bool(d["alarm_enabled"]),
         "alarm_sound": bool(d["alarm_sound"]),
+        "market": d.get("market", CFG.get("market", "CAC 40")),
     })
     save_config(CFG)
     return jsonify({"ok": True, "config": CFG})

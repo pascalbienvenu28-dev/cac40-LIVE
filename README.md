@@ -21,8 +21,13 @@ Ouvre http://127.0.0.1:5000 dans le navigateur (ouverture automatique).
 
 - Analyse toutes les `interval_min` minutes entre `start_time` et `end_time`.
 - Tableau : Action, Cours, % Jour, % sur J-config, % J-1 .. % J-n (n = `days`, 1 à 10 max), ISIN, Mnémonique.
-- Zone de recherche : filtre les lignes (nom, mnémonique ou ISIN) ; si aucune valeur du CAC40
-  ne correspond, recherche large sur Euronext (ex. VK / Vallourec) et propose l'actif trouvé (clic pour l'afficher).
+- En-tête : menu **marché** (Tous les marchés Euronext / CAC 40 / SBF 120 / CAC Small — la sélection
+  charge l'indice correspondant) puis champ **recherche** (nom, mnémonique ou ISIN ; ex. « AIR FRANCE » → AF).
+  Si aucun actif du marché courant ne correspond et que « Tous les marchés » est actif, recherche large
+  Euronext Paris et proposition de l'actif trouvé (clic pour l'afficher).
+- Menu **listes** : liste « CAC 40 » (marché courant), listes personnalisées (bouton ＋ pour créer une
+  liste nommée depuis la recherche courante) et **historique des recherches** (ordre décroissant d'ancienneté).
+  Les listes sont stockées dans `lists.json`.
 - Tri de toutes les colonnes du tableau par clic sur l'en-tête (alternance croissant/décroissant).
 - Clic sur une ligne → panneau latéral : graphique en chandeliers japonais couvrant J-config jours
   (zoom/dezoom roulette sur toute la plage, infos OHLC au pointeur) + carnet d'ordres
