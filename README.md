@@ -1,0 +1,42 @@
+# CAC40 Live
+
+Surveillance locale du CAC40 avec interface web (serveur local, ouvert dans le navigateur).
+
+## Installation (Windows)
+
+```
+pip install -r requirements.txt
+```
+
+## Lancement
+
+```
+python cac40_live.py          # données réelles (Yahoo Finance, suffixe .PA)
+python cac40_live.py --demo   # données simulées, hors ligne (pour tester l'interface)
+```
+
+Ouvre http://127.0.0.1:5000 dans le navigateur (ouverture automatique).
+
+## Fonctionnalités
+
+- Analyse toutes les `interval_min` minutes entre `start_time` et `end_time`.
+- Tableau : Cours, % Jour, % J-1 .. % J-n (n = `days`, 1 à 10 max), ISIN, Mnémonique, Action.
+- Tri de toutes les colonnes du tableau par clic sur l'en-tête (alternance croissant/décroissant).
+- Clic sur une ligne → panneau latéral : graphique intraday + carnet d'ordres
+  (DEMANDES/OFFRES, colonnes Prix et Qté triables par clic, profondeur = `depth`).
+- Alarme visuelle (lignes qui clignotent) et sonore (bip) si |% Jour| >= `threshold_pct`.
+- Bouton « ⚙ Configurer » : modifie intervalle, horaires, nombre de jours, profondeur,
+  seuil d'alarme, alarmes oui/non → enregistré dans `config.ini`.
+
+## Notes importantes
+
+- **Carnet d'ordres** : Yahoo Finance n'expose pas le carnet réel des actions
+  Euronext. `fetch_order_book()` dans `cac40_live.py` renvoie un carnet **simulé**
+  autour du dernier cours (champ `"simulated": true` dans l'API). Remplacez cette
+  fonction par l'appel à votre fournisseur réel (Euronext, courtier) pour des
+  données réelles.
+- **ISIN** : la table `STOCKS` est éditable ; les ISIN marqués `A_VERIFIER` sont à
+  contrôler/corriger.
+- **Packaging en .exe** (plus tard) :
+  `pip install pyinstaller` puis
+  `pyinstaller --onefile --noconsole --add-data "config.ini;." cac40_live.py`
