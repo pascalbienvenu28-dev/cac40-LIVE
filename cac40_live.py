@@ -181,7 +181,10 @@ def current_universe():
                 out.append({"ticker": t, "name": s["name"], "isin": s["isin"]})
             else:
                 if t not in _NAME_CACHE:
-                    q = quote_one(t)
+                    try:
+                        q = quote_one(t)
+                    except Exception:
+                        q = {}
                     _NAME_CACHE[t] = (q.get("name") or t, q.get("isin") or "")
                 n, i = _NAME_CACHE[t]
                 out.append({"ticker": t, "name": n, "isin": i})
@@ -338,9 +341,15 @@ def quote_one(ticker):
                 **{f"pct_j{k}": round(random.uniform(-2.5, 2.5), 2) for k in range(1, CFG["days"] + 1)}}
     import yfinance as yf
     t = yf.Ticker(sym)
-    h = t.history(period="1mo", interval="1d")["Close"].dropna()
+    empty = {"ticker": ticker.upper(), "name": sym, "isin": "", "price": 0.0,
+             "pct_day": 0.0, "pct_range": 0.0,
+             **{f"pct_j{k}": 0.0 for k in range(1, CFG["days"] + 1)}}
+    try:
+        h = t.history(period="1mo", interval="1d")["Close"].dropna()
+    except Exception:
+        return empty
     if len(h) < CFG["days"] + 2:
-        return {"error": "données insuffisantes"}
+        return empty
     last, prev = float(h.iloc[-1]), float(h.iloc[-2])
     try:
         name = t.info.get("shortName") or sym
