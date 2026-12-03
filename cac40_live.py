@@ -605,7 +605,7 @@ async function select(t){
   }, Math.max(1, CFG.book_refresh_s || 5) * 1000);
 }
 
-let lastPts = [], view = null, bookTimer = null;
+let lastPts = [], view = null, bookTimer = null, drag = null;
 function drawChart(pts){
   lastPts = pts;
   const svg = document.getElementById('chart');
@@ -650,7 +650,6 @@ function drawChart(pts){
     view.i1 = Math.min(n - 1, view.i0 + Math.round(nn) - 1);
     drawChart(pts);
   };
-  let drag = null;
   svg.onpointerdown = e => {
     svg.setPointerCapture(e.pointerId);
     drag = {x: e.clientX, i0: view.i0, span: view.i1 - view.i0};
