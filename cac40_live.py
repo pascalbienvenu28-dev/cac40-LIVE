@@ -156,13 +156,24 @@ def save_lists(l):
         json.dump(l, f, ensure_ascii=False, indent=1)
 
 
+_NAME_CACHE = {}
+
+
 def current_universe():
     m = CFG.get("market", "CAC 40")
     if m in INDICES:
-        return [{"ticker": t,
-                 "name": next((s["name"] for s in STOCKS if s["ticker"] == t), t),
-                 "isin": next((s["isin"] for s in STOCKS if s["ticker"] == t), "")}
-                for t in INDICES[m]]
+        out = []
+        for t in INDICES[m]:
+            s = next((s for s in STOCKS if s["ticker"] == t), None)
+            if s:
+                out.append({"ticker": t, "name": s["name"], "isin": s["isin"]})
+            else:
+                if t not in _NAME_CACHE:
+                    q = quote_one(t)
+                    _NAME_CACHE[t] = (q.get("name") or t, q.get("isin") or "")
+                n, i = _NAME_CACHE[t]
+                out.append({"ticker": t, "name": n, "isin": i})
+        return out
     return STOCKS
 
 
@@ -694,13 +705,16 @@ async function fillMenus(){
   const ms = document.getElementById('market');
   if(!ms.options.length){
     ms.innerHTML = l.markets.map(m => `<option value="${m}">${m || 'Tous les marchés Euronext'}</option>`).join('');
-    ms.value = CFG.market || 'CAC 40';
     ms.onchange = async () => {
+      remoteResults = []; viewList = null;
+      document.getElementById('lists').value = '';
+      document.getElementById('search').value = '';
       await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...CFG, market: ms.value})});
       await fetch('/api/refresh', {method:'POST'});
       poll();
     };
   }
+  if(CFG.market && [...ms.options].some(o => o.value === CFG.market)) ms.value = CFG.market;
   const ls = document.getElementById('lists');
   const cur = ls.value;
   ls.innerHTML = `<option value="">Liste : marché courant</option>` +
