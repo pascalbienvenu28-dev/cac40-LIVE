@@ -537,8 +537,8 @@ function render(){
 async function saveToList(t){
   const l = await (await fetch('/api/lists')).json();
   const names = Object.keys(l.custom);
-  const choice = prompt(`Enregistrer ${t} dans la liste :\n` +
-    (names.length ? names.map((n,i) => `${i+1}. ${n}`).join('\n') + '\n' : '(aucune liste existante)\n') +
+  const choice = prompt(`Enregistrer ${t} dans la liste :\\n` +
+    (names.length ? names.map((n,i) => `${i+1}. ${n}`).join('\\n') + '\\n' : '(aucune liste existante)\\n') +
     'Tapez un numéro ou un nouveau nom de liste :', names[0] || '');
   if(!choice) return;
   const name = /^\\d+$/.test(choice.trim()) ? names[+choice.trim() - 1] : choice.trim();
