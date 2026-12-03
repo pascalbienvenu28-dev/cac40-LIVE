@@ -122,16 +122,28 @@ STOCKS = [
     {"ticker": "BVI",   "name": "Bureau Veritas",              "isin": "FR0006174348"},
     {"ticker": "ALO",   "name": "Alstom",                      "isin": "FR0010220475"},
     {"ticker": "ERF",   "name": "Eurofins Scientific",         "isin": "FR0014000MR3"},
+    {"ticker": "ENGI",  "name": "Engie",                       "isin": "FR0010208488"},
+    {"ticker": "GLE",   "name": "Société Générale",            "isin": "FR0000130809"},
 ]
 
 # ---------------------------------------------------------------------------
 # Indices Euronext (listes indicatives, éditables) et listes perso/historique.
 # ---------------------------------------------------------------------------
 
+# Liste SBF 120 indicative (~110+ valeurs Euronext Paris, hors CAC 40) — éditable.
+_SBF120_EXTRA = [
+    "AF", "AM", "AMUN", "ATE", "AKE", "ADP", "ALTA", "ATO", "BEN", "BOL", "BON",
+    "BIO", "BUR", "CO", "COV", "COX", "CRI", "DBG", "EDF", "ELIS", "ENGI", "ERA",
+    "EXL", "FGR", "FDJ", "FRVIA", "GAM", "GBT", "GFC", "GLE", "GND", "GOE", "GTT",
+    "HAV", "ICAD", "ILD", "IPN", "IPS", "ITP", "JC", "LI", "FII", "MANU", "MDM",
+    "MMT", "MTU", "NEOEN", "NEX", "NK", "NXI", "OPN", "POM", "RCO", "RUI", "RXL",
+    "SCR", "SO", "SOP", "SPIE", "SW", "TE", "TF1", "TRI", "UBI", "VAC", "VCT",
+    "VK", "WAGA", "GET",
+]
 INDICES = {
     "CAC 40": [s["ticker"] for s in STOCKS],
-    "SBF 120": [s["ticker"] for s in STOCKS] + ["AF", "AMUN", "BOL", "IPN", "JC", "AKE", "SPIE", "FDJ", "ELIS", "GET", "COV"],
-    "CAC Small": ["NEOEN", "ALESK", "FDJ"],
+    "SBF 120": [s["ticker"] for s in STOCKS] + [t for t in _SBF120_EXTRA if t not in {s["ticker"] for s in STOCKS}],
+    "CAC Small": ["NEOEN", "ALESK", "ESK", "TRI", "WAGA", "BEN", "BON", "MANU", "MDM", "OPN", "GOE"],
 }
 LISTS_PATH = os.path.join(BASE_DIR, "lists.json")
 
