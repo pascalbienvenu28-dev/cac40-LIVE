@@ -46,6 +46,7 @@ def load_config():
         "days": min(10, max(1, g.getint("days", 5))),
         "depth": max(1, g.getint("depth", 10)),
         "market": g.get("market", "CAC 40"),
+        "book_refresh_s": min(10, max(1, g.getint("book_refresh_s", 5))),
         "alarm_enabled": a.getboolean("enabled", True),
         "alarm_sound": a.getboolean("sound", True),
         "alarm_threshold": a.getfloat("threshold_pct", 2.0),
@@ -61,6 +62,7 @@ def save_config(cfg):
         "days": str(cfg["days"]),
         "depth": str(cfg["depth"]),
         "market": cfg.get("market", "CAC 40"),
+        "book_refresh_s": str(cfg.get("book_refresh_s", 5)),
     }
     cp["alarm"] = {
         "enabled": str(cfg["alarm_enabled"]).lower(),
@@ -191,10 +193,10 @@ def fetch_all():
             pct_day = round(random.uniform(-3.5, 3.5), 2)
             price = round(random.uniform(20, 500) * (1 + pct_day / 100), 2)
             row = {"ticker": s["ticker"], "name": s["name"], "isin": s["isin"],
-                   "price": price, "pct_day": pct_day,
-                   "pct_range": round(random.uniform(-8, 8), 2)}
+                   "price": price, "pct_day": pct_day}
             for k in range(1, CFG["days"] + 1):
                 row[f"pct_j{k}"] = round(random.uniform(-2.5, 2.5), 2)
+            row["pct_range"] = round(sum(row[f"pct_j{k}"] for k in range(1, CFG["days"] + 1)), 2)
             rows.append(row)
         return rows
     import yfinance as yf
@@ -206,11 +208,11 @@ def fetch_all():
         prev_close = float(h.iloc[-2])
         row = {"ticker": s["ticker"], "name": s["name"], "isin": s["isin"],
                "price": round(last, 2),
-               "pct_day": round((last / prev_close - 1) * 100, 2),
-               "pct_range": round((last / float(h.iloc[-1 - CFG["days"]]) - 1) * 100, 2)}
+               "pct_day": round((last / prev_close - 1) * 100, 2)}
         for k in range(1, CFG["days"] + 1):
             row[f"pct_j{k}"] = round(
                 (float(h.iloc[-1 - k]) / float(h.iloc[-2 - k]) - 1) * 100, 2)
+        row["pct_range"] = round(sum(row[f"pct_j{k}"] for k in range(1, CFG["days"] + 1)), 2)
         return row
 
     tickers = [s["ticker"] + ".PA" for s in current_universe()]
@@ -323,10 +325,10 @@ def quote_one(ticker):
     except Exception:
         name, isin = sym, ""
     row = {"ticker": ticker.upper(), "name": name, "isin": isin, "price": round(last, 2),
-           "pct_day": round((last / prev - 1) * 100, 2),
-           "pct_range": round((last / float(h.iloc[-1 - CFG["days"]]) - 1) * 100, 2)}
+           "pct_day": round((last / prev - 1) * 100, 2)}
     for k in range(1, CFG["days"] + 1):
         row[f"pct_j{k}"] = round((float(h.iloc[-1 - k]) / float(h.iloc[-2 - k]) - 1) * 100, 2)
+    row["pct_range"] = round(sum(row[f"pct_j{k}"] for k in range(1, CFG["days"] + 1)), 2)
     return row
 
 
@@ -346,7 +348,11 @@ def fetch_order_book(ticker):
     step = price * 0.0004
     bids = [[round(price - step * (i + 1), 2), random.randint(100, 5000)] for i in range(d)]
     asks = [[round(price + step * (i + 1), 2), random.randint(100, 5000)] for i in range(d)]
-    return {"bids": bids, "asks": asks, "price": price, "simulated": True}
+    last_trade = {"bid": bids[0][0], "ask": asks[0][0],
+                  "price": round((bids[0][0] + asks[0][0]) / 2, 2),
+                  "qty": random.randint(50, 3000)}
+    return {"bids": bids, "asks": asks, "price": price, "simulated": True,
+            "last_trade": last_trade}
 
 
 def refresh():
@@ -407,6 +413,8 @@ INDEX_HTML = """<!DOCTYPE html>
  tr.alarm td { animation:flash 1s infinite; }
  @keyframes flash { 50% { background:#fde2e2; } }
  .up { color:var(--green); } .down { color:var(--red); }
+ .hl { font-weight:bold; font-size:14.5px; }
+ .mini { border:1px solid var(--line); background:#f5f7fa; border-radius:4px; cursor:pointer; font-size:12px; padding:1px 7px; }
  #side { width:540px; min-width:400px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; display:none; }
  #side h2 { margin:0 0 4px; font-size:16px; }
  #side .isin { color:#667; font-size:12px; margin-bottom:8px; }
@@ -457,6 +465,7 @@ INDEX_HTML = """<!DOCTYPE html>
         <tbody id="asksBody"></tbody></table></div>
     </div>
     <div class="spread" id="spread"></div>
+    <div class="spread" id="lastTrade" style="background:#e2f0e9;"></div>
   </div>
 </div>
 
@@ -467,6 +476,7 @@ INDEX_HTML = """<!DOCTYPE html>
   <label>Heure de fin (HH:MM)</label><input id="c_end" type="text" placeholder="17:30">
   <label>Nombre de jours pour les colonnes % (1–10, soit 2 semaines max)</label><input id="c_days" type="number" min="1" max="10">
   <label>Profondeur du carnet d'ordres</label><input id="c_depth" type="number" min="1" max="50">
+  <label>Rafraîchissement du carnet d'ordres (1–10 s)</label><input id="c_book" type="number" min="1" max="10">
   <label>Seuil d'alarme (% de variation du jour)</label><input id="c_thresh" type="number" step="0.1" min="0">
   <label>Alarme visuelle active ?</label>
   <div class="radios"><label><input type="radio" name="al" value="1"> Oui</label>
@@ -484,13 +494,14 @@ let bookSort = {bids: {key: 0, dir: -1}, asks: {key: 0, dir: -1}};
 function pct(v){ return `<span class="${v>=0?'up':'down'}">${v>=0?'+':''}${v.toFixed(2)} %</span>`; }
 
 function buildHead(){
-  const cols = [['name','Action'], ['price','Cours'], ['pct_day','% Jour'], ['pct_range','% / J-'+CFG.days]];
-  for(let k=1;k<=CFG.days;k++) cols.push(['pct_j'+k, '% J-'+k]);
-  cols.push(['isin','ISIN'], ['ticker','Mnémonique']);
+  const cols = [['name','Action',0], ['price','Cours',1], ['pct_day','% Jour',1], ['pct_range','% / J-'+CFG.days,1]];
+  for(let k=1;k<=CFG.days;k++) cols.push(['pct_j'+k, '% J-'+k, 0]);
+  cols.push(['isin','ISIN',0], ['ticker','Mnémonique',0], ['','＋',0]);
   document.getElementById('headRow').innerHTML = cols.map(c =>
-    `<th data-key="${c[0]}">${c[1]} <span class="arrow">${sortKey===c[0]?(sortDir>0?'▲':'▼'):''}</span></th>`).join('');
+    `<th class="${c[2]?'hl':''}" data-key="${c[0]}">${c[1]} <span class="arrow">${sortKey===c[0]?(sortDir>0?'▲':'▼'):''}</span></th>`).join('');
   document.querySelectorAll('#headRow th').forEach(th => th.onclick = () => {
     const k = th.dataset.key;
+    if(!k) return;
     if(sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = 1; }
     buildHead(); render();
   });
@@ -510,15 +521,31 @@ function render(){
     return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sortDir;
   });
   document.getElementById('body').innerHTML = rows.map(r => {
-    let cells = `<td>${r.name}</td><td>${(r.price||0).toFixed(2)} €</td><td>${pct(r.pct_day||0)}</td><td>${pct(r.pct_range||0)}</td>`;
+    let cells = `<td>${r.name}</td><td class="hl">${(r.price||0).toFixed(2)} €</td><td class="hl">${pct(r.pct_day||0)}</td><td class="hl">${pct(r.pct_range||0)}</td>`;
     for(let k=1;k<=CFG.days;k++) cells += `<td>${pct(r['pct_j'+k]||0)}</td>`;
-    cells += `<td>${r.isin||''}</td><td>${r.ticker}</td>`;
+    cells += `<td>${r.isin||''}</td><td>${r.ticker}</td><td><button class="mini" title="Enregistrer dans une liste">＋</button></td>`;
     const alarm = CFG.alarm_enabled && CFG.alerts && CFG.alerts.includes(r.ticker) ? 'alarm' : '';
     const sel = selected === r.ticker ? 'sel' : '';
     const rem = remoteResults.some(x => x.ticker === r.ticker) && !DATA.some(d => d.ticker === r.ticker) ? ' data-remote="1"' : '';
     return `<tr class="${alarm} ${sel}" data-t="${r.ticker}"${rem}>${cells}</tr>`;
   }).join('');
   document.querySelectorAll('#body tr').forEach(tr => tr.onclick = () => tr.dataset.remote ? addRemote(tr.dataset.t) : select(tr.dataset.t));
+  document.querySelectorAll('#body tr .mini').forEach(b => b.onclick = e => {
+    e.stopPropagation(); saveToList(b.closest('tr').dataset.t);
+  });
+}
+async function saveToList(t){
+  const l = await (await fetch('/api/lists')).json();
+  const names = Object.keys(l.custom);
+  const choice = prompt(`Enregistrer ${t} dans la liste :\n` +
+    (names.length ? names.map((n,i) => `${i+1}. ${n}`).join('\n') + '\n' : '(aucune liste existante)\n') +
+    'Tapez un numéro ou un nouveau nom de liste :', names[0] || '');
+  if(!choice) return;
+  const name = /^\\d+$/.test(choice.trim()) ? names[+choice.trim() - 1] : choice.trim();
+  if(!name) return;
+  await fetch('/api/lists', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'add', name, ticker: t})});
+  fillMenus();
 }
 async function addRemote(t){
   const row = await (await fetch('/api/quote/'+encodeURIComponent(t))).json();
@@ -543,7 +570,7 @@ async function select(t){
   bookTimer = setInterval(async () => {
     if(!selected) return;
     renderBook(await (await fetch('/api/orderbook/'+selected)).json());
-  }, 5000);
+  }, Math.max(1, CFG.book_refresh_s || 5) * 1000);
 }
 
 let lastPts = [], view = null, bookTimer = null;
@@ -592,9 +619,14 @@ function drawChart(pts){
     drawChart(pts);
   };
   let drag = null;
-  svg.onmousedown = e => { drag = {x: e.clientX, i0: view.i0, span: view.i1 - view.i0}; };
-  svg.onmouseup = () => { drag = null; };
-  svg.onmousemove = e => {
+  svg.onpointerdown = e => {
+    svg.setPointerCapture(e.pointerId);
+    drag = {x: e.clientX, i0: view.i0, span: view.i1 - view.i0};
+    e.preventDefault();
+  };
+  svg.onpointerup = () => { drag = null; };
+  svg.onpointercancel = () => { drag = null; };
+  svg.onpointermove = e => {
     const rect = svg.getBoundingClientRect();
     const x = (e.clientX - rect.left) * (w / rect.width);
     if(drag){
@@ -630,6 +662,9 @@ function renderBook(ob){
   }
   if(ob.asks.length && ob.bids.length)
     document.getElementById('spread').textContent = `Spread : ${(ob.asks[0][0]-ob.bids[0][0]).toFixed(2)} €`;
+  if(ob.last_trade)
+    document.getElementById('lastTrade').textContent =
+      `Dernier match : ask=${ob.last_trade.ask.toFixed(2)} / bid=${ob.last_trade.bid.toFixed(2)} → transaction exécutée à ${ob.last_trade.price.toFixed(2)} € pour quantité=${ob.last_trade.qty}`;
   document.querySelectorAll('.bookCol th').forEach(th => {
     const side = th.dataset.side, key = +th.dataset.key, s = bookSort[side];
     th.textContent = th.textContent.replace(/ [▼▲]$/, '') + (s.key===key ? (s.dir>0?' ▲':' ▼') : '');
@@ -714,7 +749,7 @@ const modal = document.getElementById('modal');
 document.getElementById('cfgBtn').onclick = () => {
   const c = CFG;
   c_interval.value = c.interval_min; c_start.value = c.start_time; c_end.value = c.end_time;
-  c_days.value = c.days; c_depth.value = c.depth; c_thresh.value = c.alarm_threshold;
+  c_days.value = c.days; c_depth.value = c.depth; c_book.value = c.book_refresh_s; c_thresh.value = c.alarm_threshold;
   document.querySelector(`input[name=al][value="${c.alarm_enabled?1:0}"]`).checked = true;
   document.querySelector(`input[name=sd][value="${c.alarm_sound?1:0}"]`).checked = true;
   modal.style.display = 'block';
@@ -724,6 +759,7 @@ document.getElementById('saveCfg').onclick = async () => {
   await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
     interval_min: +c_interval.value, start_time: c_start.value, end_time: c_end.value,
     days: Math.min(10, Math.max(1, +c_days.value)), depth: Math.min(50, Math.max(1, +c_depth.value)),
+    book_refresh_s: Math.min(10, Math.max(1, +c_book.value)),
     alarm_threshold: +c_thresh.value,
     alarm_enabled: document.querySelector('input[name=al]:checked').value === '1',
     alarm_sound: document.querySelector('input[name=sd]:checked').value === '1',
@@ -817,6 +853,13 @@ def api_lists_post():
             l["custom"][name] = d.get("tickers", [])
     elif d.get("action") == "delete":
         l["custom"].pop(d.get("name", ""), None)
+    elif d.get("action") == "add":
+        name = str(d.get("name", "")).strip()
+        t = str(d.get("ticker", "")).strip().upper()
+        if name and t:
+            l["custom"].setdefault(name, [])
+            if t not in l["custom"][name]:
+                l["custom"][name].append(t)
     save_lists(l)
     return jsonify({"ok": True, "custom": l["custom"], "history": l["history"]})
 
@@ -845,6 +888,7 @@ def api_config():
         "alarm_enabled": bool(d["alarm_enabled"]),
         "alarm_sound": bool(d["alarm_sound"]),
         "market": d.get("market", CFG.get("market", "CAC 40")),
+        "book_refresh_s": min(10, max(1, int(d.get("book_refresh_s", 5)))),
     })
     save_config(CFG)
     return jsonify({"ok": True, "config": CFG})
