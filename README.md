@@ -4,6 +4,10 @@ Surveillance locale du CAC40 avec interface web (serveur local, ouvert dans le n
 
 ## Installation (Windows)
 
+⚠️ Utilisez une installation **officielle** de Python (3.10+ recommandé) depuis python.org.
+Une « Portable Python » incomplète provoque `ImportError: DLL load failed while importing select`
+(erreur de l'environnement, pas du programme).
+
 ```
 pip install -r requirements.txt
 ```
@@ -45,6 +49,9 @@ Ouvre http://127.0.0.1:5000 dans le navigateur (ouverture automatique).
   données réelles.
 - **ISIN** : la table `STOCKS` est éditable ; les ISIN marqués `A_VERIFIER` sont à
   contrôler/corriger.
+- **Robustesse** : si `lists.json` est corrompu, il est renommé en `lists.json.bak` et
+  réinitialisé automatiquement. Si Yahoo refuse certaines valeurs en téléchargement groupé,
+  un repli individuel par valeur est tenté.
 - **Packaging en .exe** (plus tard) :
   `pip install pyinstaller` puis
   `pyinstaller --onefile --noconsole --add-data "config.ini;." cac40_live.py`

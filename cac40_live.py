@@ -137,8 +137,14 @@ LISTS_PATH = os.path.join(BASE_DIR, "lists.json")
 def load_lists():
     if os.path.exists(LISTS_PATH):
         import json
-        with open(LISTS_PATH, encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(LISTS_PATH, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            try:
+                os.replace(LISTS_PATH, LISTS_PATH + ".bak")
+            except Exception:
+                pass
     return {"custom": {}, "history": []}
 
 
@@ -192,25 +198,42 @@ def fetch_all():
             rows.append(row)
         return rows
     import yfinance as yf
+
+    def build_row(s, h):
+        if len(h) < CFG["days"] + 2:
+            return None
+        last = float(h.iloc[-1])
+        prev_close = float(h.iloc[-2])
+        row = {"ticker": s["ticker"], "name": s["name"], "isin": s["isin"],
+               "price": round(last, 2),
+               "pct_day": round((last / prev_close - 1) * 100, 2),
+               "pct_range": round((last / float(h.iloc[-1 - CFG["days"]]) - 1) * 100, 2)}
+        for k in range(1, CFG["days"] + 1):
+            row[f"pct_j{k}"] = round(
+                (float(h.iloc[-1 - k]) / float(h.iloc[-2 - k]) - 1) * 100, 2)
+        return row
+
     tickers = [s["ticker"] + ".PA" for s in current_universe()]
     hist = yf.download(tickers, period="1mo", interval="1d", group_by="ticker",
                        auto_adjust=False, progress=False)
     rows = []
     for s in current_universe():
         try:
-            h = hist[s["ticker"] + ".PA"]["Close"].dropna()
-            if len(h) < CFG["days"] + 2:
-                continue
-            last = float(h.iloc[-1])
-            prev_close = float(h.iloc[-2])
-            row = {"ticker": s["ticker"], "name": s["name"], "isin": s["isin"],
-                   "price": round(last, 2),
-                   "pct_day": round((last / prev_close - 1) * 100, 2),
-                   "pct_range": round((last / float(h.iloc[-1 - CFG["days"]]) - 1) * 100, 2)}
-            for k in range(1, CFG["days"] + 1):
-                row[f"pct_j{k}"] = round(
-                    (float(h.iloc[-1 - k]) / float(h.iloc[-2 - k]) - 1) * 100, 2)
-            rows.append(row)
+            r = build_row(s, hist[s["ticker"] + ".PA"]["Close"].dropna())
+            if r:
+                rows.append(r)
+        except Exception:
+            pass
+    # Repli individuel pour les valeurs dont le telechargement groupe a echoue
+    got = {r["ticker"] for r in rows}
+    for s in current_universe():
+        if s["ticker"] in got:
+            continue
+        try:
+            h = yf.Ticker(s["ticker"] + ".PA").history(period="1mo", interval="1d")["Close"].dropna()
+            r = build_row(s, h)
+            if r:
+                rows.append(r)
         except Exception:
             continue
     return rows
@@ -602,7 +625,9 @@ function beep(){
 }
 
 async function fillMenus(){
-  const l = await (await fetch('/api/lists')).json();
+  let l = null;
+  try { l = await (await fetch('/api/lists')).json(); } catch(e){}
+  if(!l || !l.markets) l = {markets: ['', 'CAC 40', 'SBF 120', 'CAC Small'], custom: {}, history: []};
   customLists = l.custom;
   historyTickers = l.history.map(e => e.ticker || e.q).filter(Boolean);
   const ms = document.getElementById('market');
