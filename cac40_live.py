@@ -539,9 +539,14 @@ async function select(t){
   document.getElementById('sideIsin').textContent = `ISIN ${d.isin}`;
   drawChart(await (await fetch('/api/intraday/'+t)).json());
   renderBook(await (await fetch('/api/orderbook/'+t)).json());
+  clearInterval(bookTimer);
+  bookTimer = setInterval(async () => {
+    if(!selected) return;
+    renderBook(await (await fetch('/api/orderbook/'+selected)).json());
+  }, 5000);
 }
 
-let lastPts = [], view = null;
+let lastPts = [], view = null, bookTimer = null;
 function drawChart(pts){
   lastPts = pts;
   const svg = document.getElementById('chart');
@@ -562,24 +567,44 @@ function drawChart(pts){
     shapes += `<line x1="${x.toFixed(1)}" y1="${y(p[2]).toFixed(1)}" x2="${x.toFixed(1)}" y2="${y(p[3]).toFixed(1)}" stroke="${col}" stroke-width="1"/>` +
       `<rect x="${(x-bw/2).toFixed(1)}" y="${Math.min(y(p[1]),y(p[4])).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1,Math.abs(y(p[1])-y(p[4]))).toFixed(1)}" fill="${col}"/>`;
   });
-  svg.innerHTML = shapes +
+  let ticks = '';
+  const nt = Math.max(2, Math.min(6, sub.length));
+  for(let t = 0; t < nt; t++){
+    const idx = i0 + Math.round(t * (i1 - i0) / (nt - 1));
+    const x = pad + (idx - i0) * step;
+    ticks += `<line x1="${x.toFixed(1)}" y1="${h-pad}" x2="${x.toFixed(1)}" y2="${h-pad+4}" stroke="#999"/>` +
+      `<text x="${Math.min(x + 2, w - 44).toFixed(1)}" y="${h - 1}" font-size="9" fill="#667">${pts[idx][0]}</text>`;
+  }
+  svg.innerHTML = shapes + ticks +
     `<line id="xh" x1="0" y1="${pad}" x2="0" y2="${h-pad}" stroke="#999" stroke-dasharray="3,3" visibility="hidden"/>` +
-    `<text id="xl" font-size="10" fill="#333"></text>` +
-    `<text x="${pad}" y="${h-2}" font-size="10" fill="#667">${sub[0][0]}</text>` +
-    `<text x="${w-42}" y="${h-2}" font-size="10" fill="#667">${sub[sub.length-1][0]}</text>`;
+    `<text id="xl" font-size="10" fill="#333"></text>`;
   svg.onwheel = e => {
     e.preventDefault();
     const n = pts.length;
+    const rect = svg.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (w / rect.width);
+    const anchor = i0 + (x - pad) / step;
     const delta = e.deltaY > 0 ? 1.25 : 0.8;
     const nn = Math.max(5, Math.min(n, (i1 - i0 + 1) * delta));
-    const center = (i0 + i1) / 2;
-    view.i0 = Math.max(0, Math.round(center - nn / 2));
+    const ni0 = Math.round(anchor - (anchor - i0) * (nn / (i1 - i0 + 1)));
+    view.i0 = Math.max(0, Math.min(n - Math.round(nn), ni0));
     view.i1 = Math.min(n - 1, view.i0 + Math.round(nn) - 1);
     drawChart(pts);
   };
+  let drag = null;
+  svg.onmousedown = e => { drag = {x: e.clientX, i0: view.i0, span: view.i1 - view.i0}; };
+  svg.onmouseup = () => { drag = null; };
   svg.onmousemove = e => {
     const rect = svg.getBoundingClientRect();
     const x = (e.clientX - rect.left) * (w / rect.width);
+    if(drag){
+      const n = pts.length;
+      const di = (e.clientX - drag.x) * (w / rect.width) / step;
+      view.i0 = Math.max(0, Math.min(n - 1 - drag.span, Math.round(drag.i0 - di)));
+      view.i1 = view.i0 + drag.span;
+      drawChart(pts);
+      return;
+    }
     const idx = Math.max(i0, Math.min(i1, i0 + Math.round((x - pad) / step)));
     const px = pad + (idx - i0) * step;
     const py = y(pts[idx][4]);
@@ -589,6 +614,7 @@ function drawChart(pts){
       xl.textContent = `${pts[idx][0]}  O:${pts[idx][1].toFixed(2)}  H:${pts[idx][2].toFixed(2)}  L:${pts[idx][3].toFixed(2)}  C:${pts[idx][4].toFixed(2)} €`; }
   };
   svg.onmouseleave = () => {
+    drag = null;
     const xh = svg.querySelector('#xh'), xl = svg.querySelector('#xl');
     if(xh) xh.setAttribute('visibility', 'hidden');
     if(xl) xl.textContent = '';
